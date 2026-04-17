@@ -1,0 +1,99 @@
+services:
+  # Database for Product Service
+  db-product:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_DATABASE: product_db
+      MYSQL_ROOT_PASSWORD: password
+    ports:
+      - "3306:3306"
+
+  # Database for Order Service
+  db-order:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_DATABASE: order_db
+      MYSQL_ROOT_PASSWORD: password
+    ports:
+      - "3307:3306"
+
+  # Database for Payment Service
+  db-payment:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_DATABASE: payment_db
+      MYSQL_ROOT_PASSWORD: password
+    ports:
+      - "3308:3306"
+
+  # Product Service
+  product-service:
+    build: ./services/product-service
+    ports:
+      - "3001:3001"
+    environment:
+      - DB_HOST=db-product
+      - DB_USER=root
+      - DB_PASSWORD=password
+      - DB_NAME=product_db
+      - PORT=3001
+    depends_on:
+      - db-product
+
+  # Order Service
+  order-service:
+    build: ./services/order-service
+    ports:
+      - "3002:3002"
+    environment:
+      - DB_HOST=db-order
+      - DB_USER=root
+      - DB_PASSWORD=password
+      - DB_NAME=order_db
+      - PORT=3002
+    depends_on:
+      - db-order
+
+  # Payment Service
+  payment-service:
+    build: ./services/payment-service
+    ports:
+      - "3003:3003"
+    environment:
+      - DB_HOST=db-payment
+      - DB_USER=root
+      - DB_PASSWORD=password
+      - DB_NAME=payment_db
+      - PORT=3003
+    depends_on:
+      - db-payment
+
+  # API Gateway
+  api-gateway:
+    build: ./api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - PRODUCT_SERVICE_URL=http://product-service:3001
+      - ORDER_SERVICE_URL=http://order-service:3002
+      - PAYMENT_SERVICE_URL=http://payment-service:3003
+      - PORT=8000
+    depends_on:
+      - product-service
+      - order-service
+      - payment-service
+
+  # Frontend
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - api-gateway
+
+networks:
+  default:
+    name: ecommerce-network
