@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ShoppingCart, CheckCircle, Package, CreditCard, Loader2, Plus, X, Trash2, Settings, Pencil } from 'lucide-react';
+import { ShoppingCart, CheckCircle, Package, CreditCard, Loader2, Plus, X, Trash2, Settings, Pencil, ClipboardList, ArrowLeft, Clock, DollarSign } from 'lucide-react';
 
 const API_BASE = '/api';
 
@@ -14,6 +14,12 @@ function App() {
   const [newProduct, setNewProduct] = useState({ name: '', description: '', price: '', image_url: '' });
   const [showManageModal, setShowManageModal] = useState(false);
   const [editProduct, setEditProduct] = useState(null);
+  const [currentPage, setCurrentPage] = useState('store'); // 'store' or 'orders'
+  const [orders, setOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [payingOrderId, setPayingOrderId] = useState(null);
+  const [paymentStep, setPaymentStep] = useState(null); // null, 'processing', 'success'
+  const [paymentMessage, setPaymentMessage] = useState('');
 
   useEffect(() => {
     fetchProducts();
@@ -28,6 +34,19 @@ function App() {
       console.error('Failed to fetch products', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchOrders = async () => {
+    setOrdersLoading(true);
+    try {
+      const resp = await fetch(`${API_BASE}/orders`);
+      const data = await resp.json();
+      setOrders(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to fetch orders', err);
+    } finally {
+      setOrdersLoading(false);
     }
   };
 
@@ -50,9 +69,9 @@ function App() {
 
   const cartTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
-  const handleOrder = async () => {
+  const handleConfirmOrder = async () => {
     setStatusMessage('Creating order...');
-    setCheckoutStep('payment');
+    setCheckoutStep('confirming');
     try {
       const resp = await fetch(`${API_BASE}/orders`, {
         method: 'POST',
@@ -65,35 +84,62 @@ function App() {
       });
       const order = await resp.json();
       
-      setStatusMessage('Order created! Initializing payment...');
-      
-      setTimeout(() => handlePayment(order.id), 2000);
+      setCheckoutStep('confirmed');
+      setStatusMessage(`Order #${order.id} confirmed successfully!`);
+      setCart([]);
     } catch (err) {
       console.error('Order failed', err);
-      setStatusMessage('Order failed.');
+      setStatusMessage('Order failed. Please try again.');
+      setCheckoutStep('order');
     }
   };
 
-  const handlePayment = async (orderId) => {
-    setStatusMessage('Processing payment...');
+  const handleCheckoutOrder = async (order) => {
+    setPayingOrderId(order.id);
+    setPaymentStep('processing');
+    setPaymentMessage('Processing payment...');
     try {
       const resp = await fetch(`${API_BASE}/payments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          order_id: orderId,
-          amount: cartTotal
+          order_id: order.id,
+          amount: order.total_price
         })
       });
       const payment = await resp.json();
+
+      // Update order status to PAID
+      await fetch(`${API_BASE}/orders/${order.id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'PAID' })
+      });
+
+      setPaymentStep('success');
+      setPaymentMessage(`Payment successful! TXN: ${payment.transaction_id}`);
       
-      setStatusMessage('Payment successful! Transaction ID: ' + payment.transaction_id);
-      setCheckoutStep('success');
-      setCart([]);
+      // Refresh orders after a short delay
+      setTimeout(() => {
+        setPayingOrderId(null);
+        setPaymentStep(null);
+        setPaymentMessage('');
+        fetchOrders();
+      }, 2500);
     } catch (err) {
       console.error('Payment failed', err);
-      setStatusMessage('Payment failed.');
+      setPaymentMessage('Payment failed. Please try again.');
+      setTimeout(() => {
+        setPayingOrderId(null);
+        setPaymentStep(null);
+        setPaymentMessage('');
+      }, 3000);
     }
+  };
+
+  const navigateToOrders = () => {
+    setCurrentPage('orders');
+    fetchOrders();
   };
 
   const handleCreateProduct = async (e) => {
@@ -148,6 +194,19 @@ function App() {
     }
   };
 
+  const getStatusBadgeClass = (status) => {
+    switch(status) {
+      case 'PAID': return 'status-badge status-paid';
+      case 'PENDING': return 'status-badge status-pending';
+      default: return 'status-badge';
+    }
+  };
+
+  const formatDate = (dateStr) => {
+    const d = new Date(dateStr);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+
   return (
     <div className="container">
       {notification && (
@@ -160,16 +219,27 @@ function App() {
       <header>
         <div className="logo" style={{ fontSize: '1.25rem', fontWeight: '800', letterSpacing: '-0.02em' }}>MICROSERVICES<span style={{ color: 'var(--primary)' }}>TEST</span></div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <button className="btn btn-primary" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }} onClick={() => setShowAddModal(true)}>
-            <Plus size={18} /> Add Product
-          </button>
-          <button className="btn" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#334155', color: 'white' }} onClick={() => setShowManageModal(true)}>
-            <Settings size={18} /> Manage
-          </button>
-          <div className="cart-badge" onClick={() => cart.length > 0 && setCheckoutStep('order')}>
-            <ShoppingCart size={24} color="var(--primary)" />
-            {cart.length > 0 && <span className="badge-count">{cart.length}</span>}
-          </div>
+          {currentPage === 'orders' ? (
+            <button className="btn" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#334155', color: 'white' }} onClick={() => setCurrentPage('store')}>
+              <ArrowLeft size={18} /> Back to Store
+            </button>
+          ) : (
+            <>
+              <button className="btn btn-primary" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }} onClick={() => setShowAddModal(true)}>
+                <Plus size={18} /> Add Product
+              </button>
+              <button className="btn" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#334155', color: 'white' }} onClick={() => setShowManageModal(true)}>
+                <Settings size={18} /> Manage
+              </button>
+              <button className="btn btn-orders" onClick={navigateToOrders}>
+                <ClipboardList size={18} /> My Orders
+              </button>
+              <div className="cart-badge" onClick={() => cart.length > 0 && setCheckoutStep('order')}>
+                <ShoppingCart size={24} color="var(--primary)" />
+                {cart.length > 0 && <span className="badge-count">{cart.length}</span>}
+              </div>
+            </>
+          )}
           <div style={{ display: 'flex', gap: '1rem', color: 'var(--text-muted)' }} className="hide-mobile">
             <Package size={20} /> microservices test
           </div>
@@ -177,28 +247,118 @@ function App() {
       </header>
 
       <main>
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '5rem' }}>
-            <Loader2 className="animate-spin" size={48} color="var(--primary)" />
-            <p style={{ marginTop: '1rem' }}>Querying Product-Service...</p>
-          </div>
-        ) : (
-          <div className="product-grid">
-            {products.map((product) => (
-              <div key={product.id} className="product-card">
-                <img src={product.image_url} alt={product.name} className="product-image" />
-                <div className="product-info">
-                  <h3 className="product-name">{product.name}</h3>
-                  <p className="product-desc">{product.description}</p>
-                  <div className="product-footer">
-                    <span className="price">${product.price}</span>
-                    <button className="btn btn-primary" onClick={() => addToCart(product)}>
-                      Add to Cart
-                    </button>
-                  </div>
-                </div>
+        {currentPage === 'store' && (
+          <>
+            {loading ? (
+              <div style={{ textAlign: 'center', padding: '5rem' }}>
+                <Loader2 className="animate-spin" size={48} color="var(--primary)" />
+                <p style={{ marginTop: '1rem' }}>Querying Product-Service...</p>
               </div>
-            ))}
+            ) : (
+              <div className="product-grid">
+                {products.map((product) => (
+                  <div key={product.id} className="product-card">
+                    <img src={product.image_url} alt={product.name} className="product-image" />
+                    <div className="product-info">
+                      <h3 className="product-name">{product.name}</h3>
+                      <p className="product-desc">{product.description}</p>
+                      <div className="product-footer">
+                        <span className="price">${product.price}</span>
+                        <button className="btn btn-primary" onClick={() => addToCart(product)}>
+                          Add to Cart
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {currentPage === 'orders' && (
+          <div className="orders-page">
+            <div className="orders-header">
+              <h2><ClipboardList size={28} style={{ verticalAlign: 'middle', marginRight: '0.75rem' }} />My Orders</h2>
+              <p style={{ color: 'var(--text-muted)', marginTop: '0.5rem' }}>
+                Review and checkout your confirmed orders
+              </p>
+            </div>
+
+            {ordersLoading ? (
+              <div style={{ textAlign: 'center', padding: '5rem' }}>
+                <Loader2 className="animate-spin" size={48} color="var(--primary)" />
+                <p style={{ marginTop: '1rem' }}>Loading orders from Order-Service...</p>
+              </div>
+            ) : orders.length === 0 ? (
+              <div className="orders-empty">
+                <ClipboardList size={64} color="var(--text-muted)" />
+                <h3>No Orders Yet</h3>
+                <p>Your confirmed orders will appear here.</p>
+                <button className="btn btn-primary" onClick={() => setCurrentPage('store')} style={{ marginTop: '1rem' }}>
+                  Browse Products
+                </button>
+              </div>
+            ) : (
+              <div className="orders-list">
+                {orders.map(order => (
+                  <div key={order.id} className="order-card">
+                    <div className="order-card-header">
+                      <div className="order-id-section">
+                        <span className="order-id">Order #{order.id}</span>
+                        <span className={getStatusBadgeClass(order.status)}>{order.status}</span>
+                      </div>
+                      <span className="order-date">
+                        <Clock size={14} /> {formatDate(order.created_at)}
+                      </span>
+                    </div>
+
+                    <div className="order-items-list">
+                      {order.items && order.items.map((item, idx) => (
+                        <div key={idx} className="order-item-row">
+                          <span className="order-item-name">Product #{item.product_id}</span>
+                          <span className="order-item-qty">×{item.quantity}</span>
+                          <span className="order-item-price">${parseFloat(item.price).toFixed(2)}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="order-card-footer">
+                      <div className="order-total">
+                        <DollarSign size={18} />
+                        <span>Total: <strong>${parseFloat(order.total_price).toFixed(2)}</strong></span>
+                      </div>
+
+                      {payingOrderId === order.id ? (
+                        <div className="order-payment-status">
+                          {paymentStep === 'processing' && (
+                            <div className="payment-processing">
+                              <Loader2 className="animate-spin" size={18} />
+                              <span>{paymentMessage}</span>
+                            </div>
+                          )}
+                          {paymentStep === 'success' && (
+                            <div className="payment-success">
+                              <CheckCircle size={18} />
+                              <span>{paymentMessage}</span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        order.status === 'PENDING' && (
+                          <button className="btn btn-checkout" onClick={() => handleCheckoutOrder(order)}>
+                            <CreditCard size={16} /> Checkout
+                          </button>
+                        )
+                      )}
+                      {order.status === 'PAID' && payingOrderId !== order.id && (
+                        <span className="paid-label"><CheckCircle size={16} /> Paid</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -221,14 +381,14 @@ function App() {
             </div>
           </div>
           <div className="monitor-item">
-            <span className={`dot ${checkoutStep === 'payment' ? 'dot-active' : 'dot-online'}`}></span>
+            <span className={`dot ${ordersLoading ? 'dot-active' : 'dot-online'}`}></span>
             <div className="monitor-info">
               <strong>order-service</strong>
               <small>Port 3002</small>
             </div>
           </div>
           <div className="monitor-item">
-            <span className={`dot ${checkoutStep === 'payment' ? 'dot-active' : 'dot-online'}`}></span>
+            <span className={`dot ${paymentStep === 'processing' ? 'dot-active' : 'dot-online'}`}></span>
             <div className="monitor-info">
               <strong>payment-service</strong>
               <small>Port 3003</small>
@@ -237,6 +397,7 @@ function App() {
         </div>
       </footer>
 
+      {/* Cart Modal — Confirm Only */}
       {checkoutStep && (
         <div className="modal-overlay">
           <div className="modal">
@@ -263,15 +424,19 @@ function App() {
                 </div>
                 <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '1rem' }}>
                   <button className="btn" onClick={() => setCheckoutStep(null)} style={{ background: '#334155', color: 'white' }}>Continue Shopping</button>
-                  <button className="btn btn-primary" onClick={handleOrder}>Confirm Checkout</button>
+                  <button className="btn btn-primary" onClick={handleConfirmOrder}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <CheckCircle size={18} /> Confirm Order
+                    </span>
+                  </button>
                 </div>
               </>
             )}
 
-            {checkoutStep === 'payment' && (
+            {checkoutStep === 'confirming' && (
               <>
-                <CreditCard size={64} color="var(--accent)" style={{ marginBottom: '1.5rem' }} />
-                <h2>Processing Payment</h2>
+                <Loader2 className="animate-spin" size={64} color="var(--primary)" style={{ marginBottom: '1.5rem' }} />
+                <h2>Creating Order</h2>
                 <p className="status-log">{statusMessage}</p>
                 <div className="progress-bar">
                   <div className="progress-fill"></div>
@@ -279,12 +444,20 @@ function App() {
               </>
             )}
 
-            {checkoutStep === 'success' && (
+            {checkoutStep === 'confirmed' && (
               <>
                 <CheckCircle size={64} color="var(--success)" style={{ marginBottom: '1.5rem' }} />
-                <h2>Purchase Complete!</h2>
+                <h2>Order Confirmed!</h2>
                 <p>{statusMessage}</p>
-                <button className="btn btn-success" onClick={() => setCheckoutStep(null)}>Return to Store</button>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+                  Go to <strong>My Orders</strong> to checkout and pay.
+                </p>
+                <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
+                  <button className="btn" onClick={() => setCheckoutStep(null)} style={{ background: '#334155', color: 'white' }}>Continue Shopping</button>
+                  <button className="btn btn-orders" onClick={() => { setCheckoutStep(null); navigateToOrders(); }}>
+                    <ClipboardList size={18} /> Go to My Orders
+                  </button>
+                </div>
               </>
             )}
           </div>

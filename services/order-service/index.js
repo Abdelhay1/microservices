@@ -86,11 +86,36 @@ app.post('/orders', async (req, res) => {
     }
 });
 
+app.get('/orders', async (req, res) => {
+    try {
+        const [orders] = await pool.query('SELECT * FROM orders ORDER BY created_at DESC');
+        for (const order of orders) {
+            const [items] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [order.id]);
+            order.items = items;
+        }
+        res.json(orders);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.get('/orders/:id', async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM orders WHERE id = ?', [req.params.id]);
         if (rows.length === 0) return res.status(404).json({ message: 'Order not found' });
+        const [items] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [req.params.id]);
+        rows[0].items = items;
         res.json(rows[0]);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.put('/orders/:id/status', async (req, res) => {
+    const { status } = req.body;
+    try {
+        await pool.query('UPDATE orders SET status = ? WHERE id = ?', [status, req.params.id]);
+        res.json({ message: 'Order status updated', status });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
