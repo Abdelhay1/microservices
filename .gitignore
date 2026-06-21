@@ -4,6 +4,14 @@ node_modules/
 # Environment files
 .env
 .env.local
+.env.*
+!.env.example
+*.pem
+*.key
+*token*.txt
+*secret*.txt
+*credentials*.json
+*.sql
 
 # OS files
 .DS_Store
